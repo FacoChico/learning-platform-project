@@ -1,31 +1,43 @@
 package com.facochico.edu.repository.quiz;
 
+import com.facochico.edu.domain.course.dto.CourseOwnership;
 import com.facochico.edu.domain.quiz.dto.QuizDefinitionView;
 import com.facochico.edu.domain.quiz.dto.QuizDetails;
+import com.facochico.edu.domain.quiz.dto.QuizQuestionKey;
+import com.facochico.edu.domain.quiz.dto.QuizScore;
 import com.facochico.edu.domain.quiz.dto.QuizSubmissionView;
 import com.facochico.edu.domain.quiz.dto.QuizView;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 public interface QuizRepository {
 
-    QuizDefinitionView insertQuiz(long moduleId, long teacherId, QuizDetails details);
+    CourseOwnership findCourseForModule(long moduleId);
 
-    QuizDefinitionView findDefinitionByModuleId(long moduleId, long teacherId);
+    CourseOwnership lockModule(long moduleId);
 
-    QuizDefinitionView updateQuiz(long quizId, long teacherId, QuizDetails details);
+    QuizDefinitionView insertQuiz(long moduleId, QuizDetails details);
 
-    void deleteQuiz(long quizId, long teacherId);
+    QuizDefinitionView findDefinitionByModuleId(long moduleId);
 
-    QuizView findQuizByModuleId(long moduleId, long studentId);
+    CourseOwnership findCourseForQuiz(long quizId);
 
-    QuizSubmissionView takeQuiz(long quizId, long studentId, Map<Long, Long> answers, Instant takenAt);
+    CourseOwnership lockQuiz(long quizId);
 
-    QuizSubmissionView findResultById(long id, long actorId);
+    QuizDefinitionView updateQuiz(long quizId, QuizDetails details);
 
-    List<QuizSubmissionView> listResultsByQuiz(long quizId, long teacherId, int page, int size);
+    void deleteQuiz(long quizId);
+
+    QuizView findQuizByModuleId(long moduleId);
+
+    List<QuizQuestionKey> findQuestionKeys(long quizId);
+
+    QuizSubmissionView insertResult(long quizId, long studentId, QuizScore score, Instant takenAt);
+
+    QuizSubmissionView findResultById(long id);
+
+    List<QuizSubmissionView> listResultsByQuiz(long quizId, int page, int size);
 
     List<QuizSubmissionView> listResultsByStudent(long studentId, int page, int size);
 }

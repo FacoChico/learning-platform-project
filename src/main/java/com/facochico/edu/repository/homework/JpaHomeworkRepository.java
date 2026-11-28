@@ -1,7 +1,7 @@
 package com.facochico.edu.repository.homework;
 
-import com.facochico.edu.domain.course.CourseEntity;
 import com.facochico.edu.domain.course.LessonEntity;
+import com.facochico.edu.domain.course.dto.CourseOwnership;
 import com.facochico.edu.domain.course.exception.CurriculumItemNotFoundException;
 import com.facochico.edu.domain.homework.AssignmentEntity;
 import com.facochico.edu.domain.homework.SubmissionEntity;
@@ -9,14 +9,10 @@ import com.facochico.edu.domain.homework.dto.AssignmentDetails;
 import com.facochico.edu.domain.homework.dto.AssignmentView;
 import com.facochico.edu.domain.homework.dto.SubmissionView;
 import com.facochico.edu.domain.homework.exception.DuplicateSubmissionException;
-import com.facochico.edu.domain.homework.exception.HomeworkAccessDeniedException;
 import com.facochico.edu.domain.homework.exception.HomeworkInUseException;
 import com.facochico.edu.domain.homework.exception.HomeworkNotFoundException;
 import com.facochico.edu.domain.user.UserEntity;
-import com.facochico.edu.domain.user.exception.UserNotFoundException;
-import com.facochico.edu.repository.course.EnrollmentRepository;
 import com.facochico.edu.util.persistence.ConstraintViolationUtil;
-import com.facochico.edu.util.user.UserValidationUtil;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -32,8 +28,6 @@ import lombok.RequiredArgsConstructor;
 
 import static com.facochico.edu.domain.homework.SubmissionEntity.ASSIGNMENT_FOREIGN_KEY;
 import static com.facochico.edu.domain.homework.SubmissionEntity.ASSIGNMENT_STUDENT_UNIQUE;
-import static com.facochico.edu.domain.user.UserRole.STUDENT;
-import static com.facochico.edu.domain.user.UserRole.TEACHER;
 import static lombok.AccessLevel.PACKAGE;
 
 @Repository
@@ -42,53 +36,54 @@ import static lombok.AccessLevel.PACKAGE;
 class JpaHomeworkRepository implements HomeworkRepository {
     private final SpringDataAssignmentRepository assignments;
     private final SpringDataSubmissionRepository submissions;
-    private final EnrollmentRepository enrollments;
     private final EntityManager entityManager;
 
     @Override
-    public AssignmentView insertAssignment(long lessonId, long teacherId, AssignmentDetails details) {
-        final var lesson = requireLesson(lessonId);
-        requireCourseTeacher(courseOf(lesson), teacherId);
+    @Transactional(readOnly = true)
+    public CourseOwnership findCourseForLesson(long lessonId) {
+        final var course = requireLesson(lessonId).getModule().getCourse();
+        return new CourseOwnership(course.getId(), course.getTeacher().getId());
+    }
 
+    @Override
+    public AssignmentView insertAssignment(long lessonId, AssignmentDetails details) {
+        final var lesson = requireLesson(lessonId);
         final var assignment = assignments.save(new AssignmentEntity(lesson, details));
         return toAssignmentView(assignment);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public AssignmentView findAssignment(long id, long actorId) {
-        final var assignment = requireAssignment(id);
-        requireAssignmentAccess(courseOf(assignment.getLesson()), actorId);
-
-        return toAssignmentView(assignment);
+    public AssignmentView findAssignment(long id) {
+        return toAssignmentView(requireAssignment(id));
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<AssignmentView> listAssignments(long lessonId, long actorId, int page, int size) {
-        final var lesson = requireLesson(lessonId);
-        requireAssignmentAccess(courseOf(lesson), actorId);
-
+    public List<AssignmentView> listAssignments(long lessonId, int page, int size) {
         return assignments.findByLessonIdOrderById(lessonId, PageRequest.of(page, size)).stream()
             .map(JpaHomeworkRepository::toAssignmentView)
             .toList();
     }
 
     @Override
-    public AssignmentView updateAssignment(long id, long teacherId, AssignmentDetails details) {
-        final var assignment = requireAssignmentForUpdate(id);
-        requireCourseTeacher(courseOf(assignment.getLesson()), teacherId);
+    public AssignmentView lockAssignment(long id) {
+        return assignments.findForUpdate(id)
+            .map(JpaHomeworkRepository::toAssignmentView)
+            .orElseThrow(() -> new HomeworkNotFoundException("Assignment", id));
+    }
 
+    @Override
+    public AssignmentView updateAssignment(long id, AssignmentDetails details) {
+        final var assignment = requireAssignment(id);
         final var highestScore = submissions.findHighestScore(id).orElse(0);
         assignment.update(details, highestScore);
         return toAssignmentView(assignment);
     }
 
     @Override
-    public void deleteAssignment(long id, long teacherId) {
-        final var assignment = requireAssignmentForUpdate(id);
-        requireCourseTeacher(courseOf(assignment.getLesson()), teacherId);
-
+    public void deleteAssignment(long id) {
+        final var assignment = requireAssignment(id);
         try {
             assignments.delete(assignment);
             assignments.flush();
@@ -102,12 +97,10 @@ class JpaHomeworkRepository implements HomeworkRepository {
 
     @Override
     public SubmissionView insertSubmission(long assignmentId, long studentId, String content, Instant submittedAt) {
-        final var assignment = requireAssignmentForUpdate(assignmentId);
-        final var student = requireUser(studentId);
-        UserValidationUtil.requireStudent(student.getRole());
-        requireEnrollment(courseOf(assignment.getLesson()).getId(), studentId);
-
+        final var assignment = requireAssignment(assignmentId);
+        final var student = entityManager.getReference(UserEntity.class, studentId);
         final var submission = new SubmissionEntity(assignment, student, submittedAt, content);
+
         try {
             return toSubmissionView(submissions.saveAndFlush(submission));
         } catch (DataIntegrityViolationException exception) {
@@ -120,24 +113,19 @@ class JpaHomeworkRepository implements HomeworkRepository {
 
     @Override
     @Transactional(readOnly = true)
-    public SubmissionView findSubmission(long id, long actorId) {
-        final var submission = requireSubmission(id);
-        final var actor = requireUser(actorId);
-        final var isSubmittingStudent = actor.getRole() == STUDENT
-            && submission.getStudent().getId().equals(actor.getId());
-        if (!isSubmittingStudent && !isCourseTeacher(courseOf(submission.getAssignment().getLesson()), actor)) {
-            throw new HomeworkAccessDeniedException("Only the submitting student or course teacher may access the submission");
-        }
-        return toSubmissionView(submission);
+    public SubmissionView findSubmission(long id) {
+        return toSubmissionView(requireSubmission(id));
     }
 
     @Override
-    public SubmissionView gradeSubmission(long id, long teacherId, int score, String feedback) {
-        final var assignmentId = submissions.findAssignmentId(id)
+    @Transactional(readOnly = true)
+    public long findSubmissionAssignmentId(long id) {
+        return submissions.findAssignmentId(id)
             .orElseThrow(() -> new HomeworkNotFoundException("Submission", id));
-        final var assignment = requireAssignmentForUpdate(assignmentId);
-        requireCourseTeacher(courseOf(assignment.getLesson()), teacherId);
+    }
 
+    @Override
+    public SubmissionView gradeSubmission(long id, int score, String feedback) {
         final var submission = requireSubmission(id);
         submission.grade(score, feedback);
         return toSubmissionView(submission);
@@ -145,10 +133,7 @@ class JpaHomeworkRepository implements HomeworkRepository {
 
     @Override
     @Transactional(readOnly = true)
-    public List<SubmissionView> listSubmissionsByAssignment(long assignmentId, long teacherId, int page, int size) {
-        final var assignment = requireAssignment(assignmentId);
-        requireCourseTeacher(courseOf(assignment.getLesson()), teacherId);
-
+    public List<SubmissionView> listSubmissionsByAssignment(long assignmentId, int page, int size) {
         return submissions.findByAssignmentIdOrderById(assignmentId, PageRequest.of(page, size)).stream()
             .map(JpaHomeworkRepository::toSubmissionView)
             .toList();
@@ -157,9 +142,6 @@ class JpaHomeworkRepository implements HomeworkRepository {
     @Override
     @Transactional(readOnly = true)
     public List<SubmissionView> listSubmissionsByStudent(long studentId, int page, int size) {
-        final var student = requireUser(studentId);
-        UserValidationUtil.requireStudent(student.getRole());
-
         return submissions.findByStudentIdOrderById(studentId, PageRequest.of(page, size)).stream()
             .map(JpaHomeworkRepository::toSubmissionView)
             .toList();
@@ -178,53 +160,9 @@ class JpaHomeworkRepository implements HomeworkRepository {
             .orElseThrow(() -> new HomeworkNotFoundException("Assignment", id));
     }
 
-    private AssignmentEntity requireAssignmentForUpdate(long id) {
-        return assignments.findForUpdate(id)
-            .orElseThrow(() -> new HomeworkNotFoundException("Assignment", id));
-    }
-
     private SubmissionEntity requireSubmission(long id) {
         return submissions.findById(id)
             .orElseThrow(() -> new HomeworkNotFoundException("Submission", id));
-    }
-
-    private UserEntity requireUser(long id) {
-        final var user = entityManager.find(UserEntity.class, id);
-        if (user == null) {
-            throw new UserNotFoundException(id);
-        }
-        return user;
-    }
-
-    private void requireCourseTeacher(CourseEntity course, long teacherId) {
-        if (!isCourseTeacher(course, requireUser(teacherId))) {
-            throw new HomeworkAccessDeniedException("Only the course teacher may manage homework");
-        }
-    }
-
-    private void requireAssignmentAccess(CourseEntity course, long actorId) {
-        final var actor = requireUser(actorId);
-        final var isTeacher = isCourseTeacher(course, actor);
-        final var isEnrolledStudent = actor.getRole() == STUDENT
-            && enrollments.findEnrollment(course.getId(), actorId).isPresent();
-
-        if (!isTeacher && !isEnrolledStudent) {
-            throw new HomeworkAccessDeniedException("Only the course teacher or an enrolled student may access assignments");
-        }
-    }
-
-    private void requireEnrollment(long courseId, long studentId) {
-        if (enrollments.findEnrollment(courseId, studentId).isEmpty()) {
-            throw new HomeworkAccessDeniedException("Only enrolled students may access assignments");
-        }
-    }
-
-    private static boolean isCourseTeacher(CourseEntity course, UserEntity actor) {
-        return actor.getRole() == TEACHER && course.getTeacher().getId().equals(actor.getId());
-    }
-
-    private static CourseEntity courseOf(LessonEntity lesson) {
-        return lesson.getModule().getCourse();
     }
 
     private static AssignmentView toAssignmentView(AssignmentEntity assignment) {

@@ -22,6 +22,7 @@ import com.facochico.edu.domain.quiz.exception.QuizNotFoundException;
 import com.facochico.edu.domain.user.exception.EmailAlreadyInUseException;
 import com.facochico.edu.domain.user.exception.InvalidStudentRoleException;
 import com.facochico.edu.domain.user.exception.UserNotFoundException;
+import com.facochico.edu.domain.user.exception.UserRoleConflictException;
 
 import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -86,6 +87,7 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
 
     @ExceptionHandler({
         EmailAlreadyInUseException.class,
+        UserRoleConflictException.class,
         CatalogEntryInUseException.class,
         CourseInUseException.class,
         DuplicateEnrollmentException.class,
@@ -105,12 +107,10 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     @Override
-    protected @Nullable ResponseEntity<Object> handleMethodArgumentNotValid(
-        @NonNull MethodArgumentNotValidException exception,
-        @NonNull HttpHeaders headers,
-        @NonNull HttpStatusCode status,
-        @NonNull WebRequest request
-    ) {
+    protected @Nullable ResponseEntity<Object> handleMethodArgumentNotValid(@NonNull MethodArgumentNotValidException exception,
+                                                                            @NonNull HttpHeaders headers,
+                                                                            @NonNull HttpStatusCode status,
+                                                                            @NonNull WebRequest request) {
         final var errors = exception.getBindingResult().getFieldErrors().stream()
             .collect(toMap(FieldError::getField, error -> Objects.toString(error.getDefaultMessage(), "Invalid value"),
                 (first, ignored) -> first));
@@ -121,12 +121,10 @@ class GlobalExceptionHandler extends ResponseEntityExceptionHandler {
     }
 
     @Override
-    protected @Nullable ResponseEntity<Object> handleHttpMessageNotReadable(
-        @NonNull HttpMessageNotReadableException exception,
-        @NonNull HttpHeaders headers,
-        @NonNull HttpStatusCode status,
-        @NonNull WebRequest request
-    ) {
+    protected @Nullable ResponseEntity<Object> handleHttpMessageNotReadable(@NonNull HttpMessageNotReadableException exception,
+                                                                            @NonNull HttpHeaders headers,
+                                                                            @NonNull HttpStatusCode status,
+                                                                            @NonNull WebRequest request) {
         final var problem = ProblemDetail.forStatusAndDetail(status, bodyErrorDetail(exception));
         return handleExceptionInternal(exception, problem, headers, status, request);
     }

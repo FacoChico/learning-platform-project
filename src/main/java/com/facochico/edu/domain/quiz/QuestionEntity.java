@@ -1,5 +1,6 @@
 package com.facochico.edu.domain.quiz;
 
+import com.facochico.edu.domain.quiz.dto.QuizDetails.OptionDetails;
 import com.facochico.edu.domain.quiz.dto.QuizDetails.QuestionDetails;
 
 import org.hibernate.annotations.OnDelete;
@@ -59,5 +60,12 @@ public class QuestionEntity {
         for (var index = 0; index < details.options().size(); index++) {
             options.add(new AnswerOptionEntity(this, index, details.options().get(index)));
         }
+    }
+
+    public QuestionDetails toDetails() {
+        final var optionDetails = options.stream()
+            .map(option -> new OptionDetails(option.getText(), option.isCorrect()))
+            .toList();
+        return new QuestionDetails(text, optionDetails);
     }
 }

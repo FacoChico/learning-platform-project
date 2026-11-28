@@ -14,6 +14,10 @@ public interface UserRepository {
 
     Optional<User> findById(long id);
 
+    Optional<UserRole> findRole(long id);
+
+    Optional<UserRole> lockRole(long id);
+
     List<UserSummary> listUsers(UserRole role, int page, int size);
 
     Optional<User> update(long id, UserDetails details);
