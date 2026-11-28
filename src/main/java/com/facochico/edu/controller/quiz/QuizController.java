@@ -38,38 +38,30 @@ class QuizController {
     private final QuizService quizzes;
 
     @PostMapping("/modules/{moduleId}/quizzes")
-    ResponseEntity<QuizDefinitionView> create(
-        @PathVariable @Positive long moduleId,
-        @RequestHeader("X-User-Id") @Positive long teacherId,
-        @RequestBody QuizDetails details
-    ) {
+    ResponseEntity<QuizDefinitionView> create(@PathVariable @Positive long moduleId,
+                                              @RequestHeader("X-User-Id") @Positive long teacherId,
+                                              @RequestBody QuizDetails details) {
         final var quiz = quizzes.createQuiz(moduleId, teacherId, details);
         final var location = URI.create("/api/v1/modules/" + moduleId + "/quiz/definition");
         return ResponseEntity.created(location).body(quiz);
     }
 
     @GetMapping("/modules/{moduleId}/quiz/definition")
-    QuizDefinitionView findDefinition(
-        @PathVariable @Positive long moduleId,
-        @RequestHeader("X-User-Id") @Positive long teacherId
-    ) {
+    QuizDefinitionView findDefinition(@PathVariable @Positive long moduleId,
+                                      @RequestHeader("X-User-Id") @Positive long teacherId) {
         return quizzes.findDefinitionByModuleId(moduleId, teacherId);
     }
 
     @GetMapping("/modules/{moduleId}/quiz")
-    QuizView findForStudent(
-        @PathVariable @Positive long moduleId,
-        @RequestHeader("X-User-Id") @Positive long studentId
-    ) {
+    QuizView findForStudent(@PathVariable @Positive long moduleId,
+                            @RequestHeader("X-User-Id") @Positive long studentId) {
         return quizzes.findQuizByModuleId(moduleId, studentId);
     }
 
     @PutMapping("/quizzes/{id}")
-    QuizDefinitionView update(
-        @PathVariable @Positive long id,
-        @RequestHeader("X-User-Id") @Positive long teacherId,
-        @RequestBody QuizDetails details
-    ) {
+    QuizDefinitionView update(@PathVariable @Positive long id,
+                              @RequestHeader("X-User-Id") @Positive long teacherId,
+                              @RequestBody QuizDetails details) {
         return quizzes.updateQuiz(id, teacherId, details);
     }
 
@@ -80,29 +72,23 @@ class QuizController {
     }
 
     @PostMapping("/quizzes/{id}/results")
-    ResponseEntity<QuizSubmissionView> takeQuiz(
-        @PathVariable @Positive long id,
-        @RequestHeader("X-User-Id") @Positive long studentId,
-        @RequestBody @Valid QuizAttemptRequest request
-    ) {
+    ResponseEntity<QuizSubmissionView> takeQuiz(@PathVariable @Positive long id,
+                                                @RequestHeader("X-User-Id") @Positive long studentId,
+                                                @RequestBody @Valid QuizAttemptRequest request) {
         final var result = quizzes.takeQuiz(id, studentId, request.answers());
         return ResponseEntity.created(URI.create("/api/v1/quiz-results/" + result.id())).body(result);
     }
 
     @GetMapping("/quizzes/{id}/results")
-    List<QuizSubmissionView> listByQuiz(
-        @PathVariable @Positive long id,
-        @RequestHeader("X-User-Id") @Positive long teacherId,
-        @ModelAttribute @Valid PageQuery page
-    ) {
+    List<QuizSubmissionView> listByQuiz(@PathVariable @Positive long id,
+                                        @RequestHeader("X-User-Id") @Positive long teacherId,
+                                        @ModelAttribute @Valid PageQuery page) {
         return quizzes.listResultsByQuiz(id, teacherId, page.page(), page.size());
     }
 
     @GetMapping("/quiz-results")
-    List<QuizSubmissionView> listByStudent(
-        @RequestHeader("X-User-Id") @Positive long studentId,
-        @ModelAttribute @Valid PageQuery page
-    ) {
+    List<QuizSubmissionView> listByStudent(@RequestHeader("X-User-Id") @Positive long studentId,
+                                           @ModelAttribute @Valid PageQuery page) {
         return quizzes.listResultsByStudent(studentId, page.page(), page.size());
     }
 

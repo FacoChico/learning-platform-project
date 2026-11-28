@@ -35,10 +35,8 @@ class EnrollmentController {
     private final EnrollmentService enrollments;
 
     @PostMapping("/courses/{courseId}/enrollments")
-    ResponseEntity<EnrollmentView> enroll(
-        @PathVariable @Positive long courseId,
-        @RequestHeader("X-User-Id") @Positive long studentId
-    ) {
+    ResponseEntity<EnrollmentView> enroll(@PathVariable @Positive long courseId,
+                                          @RequestHeader("X-User-Id") @Positive long studentId) {
         final var enrollment = enrollments.enroll(courseId, studentId);
         final var location = URI.create("/api/v1/courses/%d/enrollments/%d".formatted(courseId, studentId));
         return ResponseEntity.created(location).body(enrollment);

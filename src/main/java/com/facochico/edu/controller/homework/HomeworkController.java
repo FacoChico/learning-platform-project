@@ -38,21 +38,17 @@ class HomeworkController {
     private final HomeworkService homework;
 
     @PostMapping("/lessons/{lessonId}/assignments")
-    ResponseEntity<AssignmentView> createAssignment(
-        @PathVariable @Positive long lessonId,
-        @RequestHeader("X-User-Id") @Positive long teacherId,
-        @RequestBody AssignmentDetails details
-    ) {
+    ResponseEntity<AssignmentView> createAssignment(@PathVariable @Positive long lessonId,
+                                                    @RequestHeader("X-User-Id") @Positive long teacherId,
+                                                    @RequestBody AssignmentDetails details) {
         final var assignment = homework.createAssignment(lessonId, teacherId, details);
         return ResponseEntity.created(URI.create("/api/v1/assignments/" + assignment.id())).body(assignment);
     }
 
     @GetMapping("/lessons/{lessonId}/assignments")
-    List<AssignmentView> listAssignments(
-        @PathVariable @Positive long lessonId,
-        @RequestHeader("X-User-Id") @Positive long actorId,
-        @ModelAttribute @Valid PageQuery page
-    ) {
+    List<AssignmentView> listAssignments(@PathVariable @Positive long lessonId,
+                                         @RequestHeader("X-User-Id") @Positive long actorId,
+                                         @ModelAttribute @Valid PageQuery page) {
         return homework.listAssignments(lessonId, actorId, page.page(), page.size());
     }
 
@@ -62,11 +58,9 @@ class HomeworkController {
     }
 
     @PutMapping("/assignments/{id}")
-    AssignmentView updateAssignment(
-        @PathVariable @Positive long id,
-        @RequestHeader("X-User-Id") @Positive long teacherId,
-        @RequestBody AssignmentDetails details
-    ) {
+    AssignmentView updateAssignment(@PathVariable @Positive long id,
+                                    @RequestHeader("X-User-Id") @Positive long teacherId,
+                                    @RequestBody AssignmentDetails details) {
         return homework.updateAssignment(id, teacherId, details);
     }
 
@@ -77,29 +71,23 @@ class HomeworkController {
     }
 
     @PostMapping("/assignments/{assignmentId}/submissions")
-    ResponseEntity<SubmissionView> submit(
-        @PathVariable @Positive long assignmentId,
-        @RequestHeader("X-User-Id") @Positive long studentId,
-        @RequestBody @Valid SubmissionRequest request
-    ) {
+    ResponseEntity<SubmissionView> submit(@PathVariable @Positive long assignmentId,
+                                          @RequestHeader("X-User-Id") @Positive long studentId,
+                                          @RequestBody @Valid SubmissionRequest request) {
         final var submission = homework.submit(assignmentId, studentId, request.content());
         return ResponseEntity.created(URI.create("/api/v1/submissions/" + submission.id())).body(submission);
     }
 
     @GetMapping("/assignments/{assignmentId}/submissions")
-    List<SubmissionView> listSubmissionsByAssignment(
-        @PathVariable @Positive long assignmentId,
-        @RequestHeader("X-User-Id") @Positive long teacherId,
-        @ModelAttribute @Valid PageQuery page
-    ) {
+    List<SubmissionView> listSubmissionsByAssignment(@PathVariable @Positive long assignmentId,
+                                                     @RequestHeader("X-User-Id") @Positive long teacherId,
+                                                     @ModelAttribute @Valid PageQuery page) {
         return homework.listSubmissionsByAssignment(assignmentId, teacherId, page.page(), page.size());
     }
 
     @GetMapping("/submissions")
-    List<SubmissionView> listSubmissionsByStudent(
-        @RequestHeader("X-User-Id") @Positive long studentId,
-        @ModelAttribute @Valid PageQuery page
-    ) {
+    List<SubmissionView> listSubmissionsByStudent(@RequestHeader("X-User-Id") @Positive long studentId,
+                                                  @ModelAttribute @Valid PageQuery page) {
         return homework.listSubmissionsByStudent(studentId, page.page(), page.size());
     }
 
@@ -109,11 +97,9 @@ class HomeworkController {
     }
 
     @PutMapping("/submissions/{id}/grade")
-    SubmissionView grade(
-        @PathVariable @Positive long id,
-        @RequestHeader("X-User-Id") @Positive long teacherId,
-        @RequestBody @Valid GradeRequest request
-    ) {
+    SubmissionView grade(@PathVariable @Positive long id,
+                         @RequestHeader("X-User-Id") @Positive long teacherId,
+                         @RequestBody @Valid GradeRequest request) {
         return homework.gradeSubmission(id, teacherId, request.score(), request.feedback());
     }
 }
