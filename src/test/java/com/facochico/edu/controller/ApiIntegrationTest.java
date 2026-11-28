@@ -3,6 +3,8 @@ package com.facochico.edu.controller;
 import com.facochico.edu.testutil.WithPostgres;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
@@ -10,6 +12,7 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -194,6 +197,24 @@ class ApiIntegrationTest {
 
     @Test
     @SneakyThrows
+    void shouldNotSaveAssignmentWhenMaxScoreIsFractional() {
+        final var fixture = createCourse("fractional-max-score");
+        final var path = "/api/v1/lessons/{id}/assignments";
+        final var payload = Map.of(
+            "title", "Задача про списки", "dueAt", Instant.now(clock).plus(1, DAYS).toString(), "maxScore", 10.9
+        );
+
+        final var response = sendJson(post(path, fixture.lessonId()).header("X-User-Id", fixture.teacherId()), payload);
+
+        response.andExpect(status().isBadRequest())
+            .andExpect(content().contentTypeCompatibleWith(APPLICATION_PROBLEM_JSON));
+        mvc.perform(get(path, fixture.lessonId()).header("X-User-Id", fixture.teacherId()))
+            .andExpect(status().isOk())
+            .andExpect(content().json("[]"));
+    }
+
+    @Test
+    @SneakyThrows
     void shouldReturnGradeWhenTeacherChecksSubmittedHomework() {
         final var fixture = createCourse("homework");
         enroll(fixture);
@@ -212,17 +233,18 @@ class ApiIntegrationTest {
             .andExpect(jsonPath("$[0].feedback").value("Нужно дописать решение"));
     }
 
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = {"8.9", "8.0"})
     @SneakyThrows
-    void shouldKeepSavedGradeWhenFractionalScoreIsSubmitted() {
-        final var fixture = createCourse("fractional-grade");
+    void shouldKeepSavedGradeWhenScoreUsesDecimalNotation(String score) {
+        final var fixture = createCourse("decimal-grade-" + score);
         enroll(fixture);
         final var submissionId = submitAssignment(fixture, createAssignment(fixture));
         final var gradeRequest = put("/api/v1/submissions/{id}/grade", submissionId).header("X-User-Id", fixture.teacherId());
         sendJson(gradeRequest, Map.of("score", 5, "feedback", "Проверить границы списка"))
             .andExpect(status().isOk());
 
-        final var response = sendJson(gradeRequest, Map.of("score", 8.9, "feedback", "Решение принято"));
+        final var response = sendJson(gradeRequest, Map.of("score", new BigDecimal(score), "feedback", "Решение принято"));
 
         response.andExpect(status().isBadRequest())
             .andExpect(content().contentTypeCompatibleWith(APPLICATION_PROBLEM_JSON));
@@ -237,13 +259,7 @@ class ApiIntegrationTest {
     void shouldReturnQuizResultWhenStudentSubmitsAnswer() {
         final var fixture = createCourse("quiz");
         enroll(fixture);
-        final var quiz = created(sendJson(
-            post("/api/v1/modules/{id}/quizzes", fixture.moduleId()).header("X-User-Id", fixture.teacherId()),
-            Map.of("title", "Проверка знаний", "questions", List.of(Map.of(
-                "text", "Какая команда читает строки?",
-                "options", List.of(Map.of("text", "SELECT", "correct", true), Map.of("text", "DELETE", "correct", false))
-            )))
-        ));
+        final var quizId = createQuiz(fixture);
         final var studentView = mvc.perform(
                 get("/api/v1/modules/{id}/quiz", fixture.moduleId()).header("X-User-Id", fixture.studentId()))
             .andExpect(status().isOk())
@@ -253,7 +269,7 @@ class ApiIntegrationTest {
         final var choices = Map.of(question.path("id").longValue(), question.path("options").path(0).path("id").longValue());
 
         final var result = sendJson(
-            post("/api/v1/quizzes/{id}/results", quiz.path("id").longValue()).header("X-User-Id", fixture.studentId()),
+            post("/api/v1/quizzes/{id}/results", quizId).header("X-User-Id", fixture.studentId()),
             Map.of("answers", choices)
         );
 
@@ -266,6 +282,30 @@ class ApiIntegrationTest {
             .andExpect(jsonPath("$.studentId").value(fixture.studentId()));
         mvc.perform(get(location).header("X-User-Id", fixture.teacherId()))
             .andExpect(status().isOk());
+    }
+
+    @Test
+    @SneakyThrows
+    void shouldNotSaveQuizResultWhenOptionIdIsFractional() {
+        final var fixture = createCourse("fractional-option");
+        enroll(fixture);
+        final var quizId = createQuiz(fixture);
+        final var studentView = mvc.perform(get("/api/v1/modules/{id}/quiz", fixture.moduleId())
+                .header("X-User-Id", fixture.studentId()))
+            .andExpect(status().isOk())
+            .andReturn().getResponse();
+        final var question = json.readTree(studentView.getContentAsByteArray()).path("questions").path(0);
+        final var optionId = question.path("options").path(0).path("id").longValue();
+        final var fractionalOptionId = BigDecimal.valueOf(optionId).add(new BigDecimal("0.9"));
+        final var request = post("/api/v1/quizzes/{id}/results", quizId).header("X-User-Id", fixture.studentId());
+
+        final var response = sendJson(request, Map.of("answers", Map.of(question.path("id").longValue(), fractionalOptionId)));
+
+        response.andExpect(status().isBadRequest())
+            .andExpect(content().contentTypeCompatibleWith(APPLICATION_PROBLEM_JSON));
+        mvc.perform(get("/api/v1/quiz-results").header("X-User-Id", fixture.studentId()))
+            .andExpect(status().isOk())
+            .andExpect(content().json("[]"));
     }
 
     @Test
@@ -296,6 +336,22 @@ class ApiIntegrationTest {
 
         response.andExpect(status().isForbidden())
             .andExpect(content().contentTypeCompatibleWith(APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
+    @SneakyThrows
+    void shouldNotSaveReviewWhenRatingIsFractional() {
+        final var fixture = createCourse("fractional-rating");
+        final var path = "/api/v1/courses/{id}/reviews";
+        final var payload = Map.of("rating", 5.9, "comment", "Понравились задачи");
+
+        final var response = sendJson(post(path, fixture.courseId()).header("X-User-Id", fixture.studentId()), payload);
+
+        response.andExpect(status().isBadRequest())
+            .andExpect(content().contentTypeCompatibleWith(APPLICATION_PROBLEM_JSON));
+        mvc.perform(get(path, fixture.courseId()))
+            .andExpect(status().isOk())
+            .andExpect(content().json("[]"));
     }
 
     @Test
@@ -475,6 +531,16 @@ class ApiIntegrationTest {
         return created(sendJson(
             post("/api/v1/assignments/{id}/submissions", assignmentId).header("X-User-Id", fixture.studentId()),
             Map.of("content", "Проверяю пустой список")
+        )).path("id").longValue();
+    }
+
+    private long createQuiz(CourseFixture fixture) {
+        return created(sendJson(
+            post("/api/v1/modules/{id}/quizzes", fixture.moduleId()).header("X-User-Id", fixture.teacherId()),
+            Map.of("title", "Проверка знаний", "questions", List.of(Map.of(
+                "text", "Какая команда читает строки?",
+                "options", List.of(Map.of("text", "SELECT", "correct", true), Map.of("text", "DELETE", "correct", false))
+            )))
         )).path("id").longValue();
     }
 

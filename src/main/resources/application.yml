@@ -1,6 +1,9 @@
 spring:
   application:
     name: learning-platform
+  jackson:
+    deserialization:
+      accept-float-as-int: false
   profiles:
     default: dev
   jpa:
