@@ -6,6 +6,7 @@ import com.facochico.edu.domain.user.UserEntity;
 import com.facochico.edu.domain.user.UserRole;
 import com.facochico.edu.domain.user.dto.UserSummary;
 import com.facochico.edu.domain.user.exception.EmailAlreadyInUseException;
+import com.facochico.edu.domain.user.exception.UserRoleConflictException;
 
 import org.hibernate.exception.ConstraintViolationException;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -19,6 +20,8 @@ import java.util.Optional;
 import lombok.RequiredArgsConstructor;
 
 import static com.facochico.edu.domain.user.UserEntity.EMAIL_CONSTRAINT;
+import static com.facochico.edu.domain.user.UserRole.STUDENT;
+import static com.facochico.edu.domain.user.UserRole.TEACHER;
 import static lombok.AccessLevel.PACKAGE;
 
 @Repository
@@ -42,6 +45,17 @@ class JpaUserRepository implements UserRepository {
 
     @Override
     @Transactional(readOnly = true)
+    public Optional<UserRole> findRole(long id) {
+        return users.findById(id).map(UserEntity::getRole);
+    }
+
+    @Override
+    public Optional<UserRole> lockRole(long id) {
+        return users.findForRoleCheck(id).map(UserEntity::getRole);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
     public List<UserSummary> listUsers(UserRole role, int page, int size) {
         final var pageable = PageRequest.of(page, size);
         return role == null
@@ -51,11 +65,25 @@ class JpaUserRepository implements UserRepository {
 
     @Override
     public Optional<User> update(long id, UserDetails details) {
-        return users.findWithProfileById(id)
+        return users.findForUpdate(id)
             .map(user -> {
+                requireCompatibleRole(user, details.getRole());
                 user.update(details);
                 return flushAndMap(user);
             });
+    }
+
+    private void requireCompatibleRole(UserEntity user, UserRole role) {
+        if (user.getRole() == role) {
+            return;
+        }
+
+        if (role != TEACHER && users.teachesCourses(user.getId())) {
+            throw new UserRoleConflictException("A user assigned to a course must remain a teacher");
+        }
+        if (role != STUDENT && users.hasStudentActivity(user.getId())) {
+            throw new UserRoleConflictException("A user with student activity must remain a student");
+        }
     }
 
     @Override

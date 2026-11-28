@@ -24,10 +24,13 @@ import java.util.List;
 import java.util.Optional;
 
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.LockModeType;
 
 import lombok.RequiredArgsConstructor;
 
 import static com.facochico.edu.domain.enrollment.EnrollmentEntity.STUDENT_COURSE_UNIQUE;
+import static jakarta.persistence.LockModeType.NONE;
+import static jakarta.persistence.LockModeType.PESSIMISTIC_READ;
 import static lombok.AccessLevel.PACKAGE;
 
 @Repository
@@ -41,7 +44,7 @@ class JpaCourseParticipationRepository implements EnrollmentRepository, CourseRe
     @Override
     public EnrollmentView insertEnrollment(long courseId, long studentId, Instant enrolledAt) {
         final var course = requireCourse(courseId);
-        final var student = requireUser(studentId);
+        final var student = requireUser(studentId, PESSIMISTIC_READ);
         final var enrollment = new EnrollmentEntity(course, student, enrolledAt);
 
         try {
@@ -86,14 +89,14 @@ class JpaCourseParticipationRepository implements EnrollmentRepository, CourseRe
     @Override
     @Transactional(readOnly = true)
     public List<EnrolledCourse> listCourses(long studentId, int page, int size) {
-        requireUser(studentId);
+        requireUser(studentId, NONE);
         return enrollments.findCourses(studentId, PageRequest.of(page, size));
     }
 
     @Override
     public CourseReviewView insertReview(long courseId, long studentId, CourseReviewDetails details, Instant createdAt) {
         final var course = requireCourse(courseId);
-        final var student = requireUser(studentId);
+        final var student = requireUser(studentId, PESSIMISTIC_READ);
         final var review = reviews.save(new CourseReviewEntity(course, student, createdAt, details));
         return toReviewView(review);
     }
@@ -142,8 +145,8 @@ class JpaCourseParticipationRepository implements EnrollmentRepository, CourseRe
         return course;
     }
 
-    private UserEntity requireUser(long id) {
-        final var user = entityManager.find(UserEntity.class, id);
+    private UserEntity requireUser(long id, LockModeType lock) {
+        final var user = entityManager.find(UserEntity.class, id, lock);
         if (user == null) {
             throw new UserNotFoundException(id);
         }

@@ -35,11 +35,9 @@ class ReviewController {
     private final CourseReviewService reviews;
 
     @PostMapping("/courses/{courseId}/reviews")
-    ResponseEntity<CourseReviewView> create(
-        @PathVariable @Positive long courseId,
-        @RequestHeader("X-User-Id") @Positive long studentId,
-        @RequestBody CourseReviewDetails details
-    ) {
+    ResponseEntity<CourseReviewView> create(@PathVariable @Positive long courseId,
+                                            @RequestHeader("X-User-Id") @Positive long studentId,
+                                            @RequestBody CourseReviewDetails details) {
         final var review = reviews.createReview(courseId, studentId, details);
         return ResponseEntity.created(URI.create("/api/v1/reviews/" + review.id())).body(review);
     }
@@ -55,11 +53,9 @@ class ReviewController {
     }
 
     @PutMapping("/reviews/{id}")
-    CourseReviewView update(
-        @PathVariable @Positive long id,
-        @RequestHeader("X-User-Id") @Positive long authorId,
-        @RequestBody CourseReviewDetails details
-    ) {
+    CourseReviewView update(@PathVariable @Positive long id,
+                            @RequestHeader("X-User-Id") @Positive long authorId,
+                            @RequestBody CourseReviewDetails details) {
         return reviews.updateReview(id, authorId, details);
     }
 

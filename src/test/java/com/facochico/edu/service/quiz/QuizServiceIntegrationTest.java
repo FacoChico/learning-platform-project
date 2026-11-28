@@ -98,6 +98,25 @@ class QuizServiceIntegrationTest {
     }
 
     @Test
+    void shouldAcceptAnOpenAttemptWhenTeacherRenamesQuiz() {
+        final var fixture = createModule("rename");
+        enrollments.enroll(fixture.courseId(), fixture.studentId());
+        final var details = quizDetails();
+        final var quiz = quizzes.createQuiz(fixture.moduleId(), fixture.teacherId(), details);
+        final var opened = quizzes.findQuizByModuleId(fixture.moduleId(), fixture.studentId());
+        final var answers = chooseOptions(opened, 0);
+        final var renamed = new QuizDetails("Разбор запросов SQL", details.questions());
+
+        quizzes.updateQuiz(quiz.id(), fixture.teacherId(), renamed);
+        final var result = quizzes.takeQuiz(quiz.id(), fixture.studentId(), answers);
+
+        final var current = quizzes.findQuizByModuleId(fixture.moduleId(), fixture.studentId());
+        assertThat(current.title()).isEqualTo("Разбор запросов SQL");
+        assertThat(current.questions()).isEqualTo(opened.questions());
+        assertThat(result.score()).isEqualTo(2);
+    }
+
+    @Test
     void shouldKeepStoredScoreWhenTeacherReplacesQuestions() {
         final var fixture = createModule("edit");
         enrollments.enroll(fixture.courseId(), fixture.studentId());

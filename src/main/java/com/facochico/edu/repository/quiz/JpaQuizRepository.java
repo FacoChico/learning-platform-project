@@ -1,6 +1,7 @@
 package com.facochico.edu.repository.quiz;
 
 import com.facochico.edu.domain.course.ModuleEntity;
+import com.facochico.edu.domain.course.dto.CourseOwnership;
 import com.facochico.edu.domain.course.exception.CurriculumItemNotFoundException;
 import com.facochico.edu.domain.quiz.AnswerOptionEntity;
 import com.facochico.edu.domain.quiz.QuestionEntity;
@@ -8,25 +9,18 @@ import com.facochico.edu.domain.quiz.QuizEntity;
 import com.facochico.edu.domain.quiz.QuizSubmissionEntity;
 import com.facochico.edu.domain.quiz.dto.QuizDefinitionView;
 import com.facochico.edu.domain.quiz.dto.QuizDetails;
-import com.facochico.edu.domain.quiz.dto.QuizDetails.OptionDetails;
-import com.facochico.edu.domain.quiz.dto.QuizDetails.QuestionDetails;
 import com.facochico.edu.domain.quiz.dto.QuizQuestionKey;
+import com.facochico.edu.domain.quiz.dto.QuizScore;
 import com.facochico.edu.domain.quiz.dto.QuizSubmissionView;
 import com.facochico.edu.domain.quiz.dto.QuizView;
 import com.facochico.edu.domain.quiz.dto.QuizView.OptionView;
 import com.facochico.edu.domain.quiz.dto.QuizView.QuestionView;
 import com.facochico.edu.domain.quiz.exception.DuplicateQuizException;
-import com.facochico.edu.domain.quiz.exception.QuizAccessDeniedException;
 import com.facochico.edu.domain.quiz.exception.QuizInUseException;
 import com.facochico.edu.domain.quiz.exception.QuizNotFoundException;
-import com.facochico.edu.domain.user.UserEntity;
-import com.facochico.edu.domain.user.exception.UserNotFoundException;
-import com.facochico.edu.repository.course.EnrollmentRepository;
 import com.facochico.edu.repository.course.SpringDataModuleRepository;
 import com.facochico.edu.repository.user.SpringDataUserRepository;
 import com.facochico.edu.util.persistence.ConstraintViolationUtil;
-import com.facochico.edu.util.quiz.QuizScoringUtil;
-import com.facochico.edu.util.user.UserValidationUtil;
 
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.PageRequest;
@@ -35,13 +29,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 
 import lombok.RequiredArgsConstructor;
 
 import static com.facochico.edu.domain.quiz.QuizSubmissionEntity.QUIZ_FOREIGN_KEY;
-import static com.facochico.edu.domain.user.UserRole.STUDENT;
-import static com.facochico.edu.domain.user.UserRole.TEACHER;
 import static java.util.stream.Collectors.toUnmodifiableSet;
 import static lombok.AccessLevel.PACKAGE;
 
@@ -53,46 +44,59 @@ class JpaQuizRepository implements QuizRepository {
     private final SpringDataQuizSubmissionRepository submissions;
     private final SpringDataModuleRepository modules;
     private final SpringDataUserRepository users;
-    private final EnrollmentRepository enrollments;
 
     @Override
-    public QuizDefinitionView insertQuiz(long moduleId, long teacherId, QuizDetails details) {
-        final var module = modules.findForUpdate(moduleId)
-            .orElseThrow(() -> new CurriculumItemNotFoundException("Module", moduleId));
-        requireCourseTeacher(module, teacherId);
+    @Transactional(readOnly = true)
+    public CourseOwnership findCourseForModule(long moduleId) {
+        return toCourseOwnership(requireModule(moduleId));
+    }
 
+    @Override
+    public CourseOwnership lockModule(long moduleId) {
+        return modules.findForUpdate(moduleId)
+            .map(JpaQuizRepository::toCourseOwnership)
+            .orElseThrow(() -> new CurriculumItemNotFoundException("Module", moduleId));
+    }
+
+    @Override
+    public QuizDefinitionView insertQuiz(long moduleId, QuizDetails details) {
         if (quizzes.existsByModuleId(moduleId)) {
             throw new DuplicateQuizException(moduleId);
         }
 
-        final var quiz = quizzes.save(new QuizEntity(module, details));
+        final var quiz = quizzes.save(new QuizEntity(requireModule(moduleId), details));
         return toDefinitionView(quiz);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public QuizDefinitionView findDefinitionByModuleId(long moduleId, long teacherId) {
-        final var quiz = requireQuizByModuleId(moduleId);
-        requireCourseTeacher(quiz.getModule(), teacherId);
+    public QuizDefinitionView findDefinitionByModuleId(long moduleId) {
+        return toDefinitionView(requireQuizByModuleId(moduleId));
+    }
 
+    @Override
+    @Transactional(readOnly = true)
+    public CourseOwnership findCourseForQuiz(long quizId) {
+        return toCourseOwnership(requireQuiz(quizId).getModule());
+    }
+
+    @Override
+    public CourseOwnership lockQuiz(long quizId) {
+        return quizzes.findForUpdate(quizId)
+            .map(quiz -> toCourseOwnership(quiz.getModule()))
+            .orElseThrow(() -> quizNotFound(quizId));
+    }
+
+    @Override
+    public QuizDefinitionView updateQuiz(long quizId, QuizDetails details) {
+        final var quiz = loadQuestions(quizId);
+        quiz.update(details);
         return toDefinitionView(quiz);
     }
 
     @Override
-    public QuizDefinitionView updateQuiz(long quizId, long teacherId, QuizDetails details) {
-        final var quiz = lockQuiz(quizId);
-        requireCourseTeacher(quiz.getModule(), teacherId);
-        final var loaded = loadQuestions(quizId);
-
-        loaded.update(details);
-        return toDefinitionView(loaded);
-    }
-
-    @Override
-    public void deleteQuiz(long quizId, long teacherId) {
-        final var quiz = lockQuiz(quizId);
-        requireCourseTeacher(quiz.getModule(), teacherId);
-
+    public void deleteQuiz(long quizId) {
+        final var quiz = requireQuiz(quizId);
         try {
             quizzes.delete(quiz);
             quizzes.flush();
@@ -106,48 +110,37 @@ class JpaQuizRepository implements QuizRepository {
 
     @Override
     @Transactional(readOnly = true)
-    public QuizView findQuizByModuleId(long moduleId, long studentId) {
-        final var quiz = requireQuizByModuleId(moduleId);
-        requireEnrolledStudent(quiz.getModule(), studentId);
-
-        return toQuizView(quiz);
+    public QuizView findQuizByModuleId(long moduleId) {
+        return toQuizView(requireQuizByModuleId(moduleId));
     }
 
     @Override
-    public QuizSubmissionView takeQuiz(long quizId, long studentId, Map<Long, Long> answers, Instant takenAt) {
-        final var quiz = lockQuiz(quizId);
-        final var student = requireEnrolledStudent(quiz.getModule(), studentId);
-        final var loaded = loadQuestions(quizId);
-
-        final var questions = loaded.getQuestions().stream()
+    @Transactional(readOnly = true)
+    public List<QuizQuestionKey> findQuestionKeys(long quizId) {
+        return loadQuestions(quizId).getQuestions().stream()
             .map(JpaQuizRepository::toQuestionKey)
             .toList();
-        final var result = QuizScoringUtil.score(questions, answers);
-        final var submission = submissions.save(new QuizSubmissionEntity(quiz, student, result, takenAt));
+    }
+
+    @Override
+    public QuizSubmissionView insertResult(long quizId, long studentId, QuizScore score, Instant takenAt) {
+        final var quiz = requireQuiz(quizId);
+        final var student = users.getReferenceById(studentId);
+        final var submission = submissions.save(new QuizSubmissionEntity(quiz, student, score, takenAt));
         return toSubmissionView(submission);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public QuizSubmissionView findResultById(long id, long actorId) {
-        final var result = submissions.findById(id)
+    public QuizSubmissionView findResultById(long id) {
+        return submissions.findById(id)
+            .map(JpaQuizRepository::toSubmissionView)
             .orElseThrow(() -> new QuizNotFoundException("Quiz result %d was not found".formatted(id)));
-        final var actor = requireUser(actorId);
-        final var isSubmittingStudent = actor.getRole() == STUDENT && result.getStudent().getId().equals(actor.getId());
-
-        if (!isSubmittingStudent && !isCourseTeacher(result.getQuiz().getModule(), actor)) {
-            throw new QuizAccessDeniedException("Only the submitting student or course teacher may view the quiz result");
-        }
-        return toSubmissionView(result);
     }
 
     @Override
     @Transactional(readOnly = true)
-    public List<QuizSubmissionView> listResultsByQuiz(long quizId, long teacherId, int page, int size) {
-        final var quiz = quizzes.findById(quizId)
-            .orElseThrow(() -> quizNotFound(quizId));
-        requireCourseTeacher(quiz.getModule(), teacherId);
-
+    public List<QuizSubmissionView> listResultsByQuiz(long quizId, int page, int size) {
         return submissions.findByQuizIdOrderByIdDesc(quizId, PageRequest.of(page, size)).stream()
             .map(JpaQuizRepository::toSubmissionView)
             .toList();
@@ -156,12 +149,14 @@ class JpaQuizRepository implements QuizRepository {
     @Override
     @Transactional(readOnly = true)
     public List<QuizSubmissionView> listResultsByStudent(long studentId, int page, int size) {
-        final var student = requireUser(studentId);
-        UserValidationUtil.requireStudent(student.getRole());
-
         return submissions.findByStudentIdOrderByIdDesc(studentId, PageRequest.of(page, size)).stream()
             .map(JpaQuizRepository::toSubmissionView)
             .toList();
+    }
+
+    private ModuleEntity requireModule(long moduleId) {
+        return modules.findById(moduleId)
+            .orElseThrow(() -> new CurriculumItemNotFoundException("Module", moduleId));
     }
 
     private QuizEntity requireQuizByModuleId(long moduleId) {
@@ -169,8 +164,8 @@ class JpaQuizRepository implements QuizRepository {
             .orElseThrow(() -> new QuizNotFoundException("Module %d has no quiz".formatted(moduleId)));
     }
 
-    private QuizEntity lockQuiz(long quizId) {
-        return quizzes.findForUpdate(quizId)
+    private QuizEntity requireQuiz(long quizId) {
+        return quizzes.findById(quizId)
             .orElseThrow(() -> quizNotFound(quizId));
     }
 
@@ -179,29 +174,9 @@ class JpaQuizRepository implements QuizRepository {
             .orElseThrow(() -> quizNotFound(quizId));
     }
 
-    private UserEntity requireUser(long id) {
-        return users.findById(id)
-            .orElseThrow(() -> new UserNotFoundException(id));
-    }
-
-    private void requireCourseTeacher(ModuleEntity module, long teacherId) {
-        if (!isCourseTeacher(module, requireUser(teacherId))) {
-            throw new QuizAccessDeniedException("Only the course teacher may manage its quizzes and results");
-        }
-    }
-
-    private static boolean isCourseTeacher(ModuleEntity module, UserEntity user) {
-        return user.getRole() == TEACHER && module.getCourse().getTeacher().getId().equals(user.getId());
-    }
-
-    private UserEntity requireEnrolledStudent(ModuleEntity module, long studentId) {
-        final var student = requireUser(studentId);
-        UserValidationUtil.requireStudent(student.getRole());
-
-        if (enrollments.findEnrollment(module.getCourse().getId(), studentId).isEmpty()) {
-            throw new QuizAccessDeniedException("Only enrolled students may take or view the quiz");
-        }
-        return student;
+    private static CourseOwnership toCourseOwnership(ModuleEntity module) {
+        final var course = module.getCourse();
+        return new CourseOwnership(course.getId(), course.getTeacher().getId());
     }
 
     private static QuizNotFoundException quizNotFound(long id) {
@@ -210,16 +185,9 @@ class JpaQuizRepository implements QuizRepository {
 
     private static QuizDefinitionView toDefinitionView(QuizEntity quiz) {
         final var questions = quiz.getQuestions().stream()
-            .map(JpaQuizRepository::toQuestionDetails)
+            .map(QuestionEntity::toDetails)
             .toList();
         return new QuizDefinitionView(quiz.getId(), quiz.getModule().getId(), new QuizDetails(quiz.getTitle(), questions));
-    }
-
-    private static QuestionDetails toQuestionDetails(QuestionEntity question) {
-        final var options = question.getOptions().stream()
-            .map(option -> new OptionDetails(option.getText(), option.isCorrect()))
-            .toList();
-        return new QuestionDetails(question.getText(), options);
     }
 
     private static QuizView toQuizView(QuizEntity quiz) {

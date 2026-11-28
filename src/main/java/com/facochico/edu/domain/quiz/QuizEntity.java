@@ -54,6 +54,13 @@ public class QuizEntity {
 
     public void update(QuizDetails details) {
         title = details.title();
+        final var currentQuestions = questions.stream()
+            .map(QuestionEntity::toDetails)
+            .toList();
+        if (currentQuestions.equals(details.questions())) {
+            return;
+        }
+
         questions.clear();
         for (var index = 0; index < details.questions().size(); index++) {
             questions.add(new QuestionEntity(this, index, details.questions().get(index)));

@@ -41,6 +41,7 @@ import static com.facochico.edu.domain.course.CourseEntity.TAG_FOREIGN_KEY;
 import static com.facochico.edu.domain.enrollment.EnrollmentEntity.COURSE_FOREIGN_KEY;
 import static com.facochico.edu.domain.homework.SubmissionEntity.ASSIGNMENT_FOREIGN_KEY;
 import static com.facochico.edu.domain.quiz.QuizSubmissionEntity.QUIZ_FOREIGN_KEY;
+import static jakarta.persistence.LockModeType.PESSIMISTIC_READ;
 import static java.util.Comparator.comparingLong;
 import static java.util.stream.Collectors.toSet;
 import static lombok.AccessLevel.PACKAGE;
@@ -240,7 +241,7 @@ class JpaCourseRepository implements CourseRepository {
     }
 
     private UserEntity requireUser(long id) {
-        final var teacher = entityManager.find(UserEntity.class, id);
+        final var teacher = entityManager.find(UserEntity.class, id, PESSIMISTIC_READ);
         if (teacher == null) {
             throw new UserNotFoundException(id);
         }
@@ -312,9 +313,10 @@ class JpaCourseRepository implements CourseRepository {
         return true;
     }
 
-    private static <T> boolean deleteCatalogEntry(
-        JpaRepository<T, Long> repository, long id, String resource, String foreignKey
-    ) {
+    private static <T> boolean deleteCatalogEntry(JpaRepository<T, Long> repository,
+                                                  long id,
+                                                  String resource,
+                                                  String foreignKey) {
         try {
             return deleteAndFlushIfPresent(repository, id);
         } catch (DataIntegrityViolationException exception) {
@@ -333,9 +335,9 @@ class JpaCourseRepository implements CourseRepository {
         }
     }
 
-    private static RuntimeException translateCurriculumDeletion(
-        DataIntegrityViolationException exception, String resource, long id
-    ) {
+    private static RuntimeException translateCurriculumDeletion(DataIntegrityViolationException exception,
+                                                                String resource,
+                                                                long id) {
         if (ConstraintViolationUtil.violatesConstraint(exception, ASSIGNMENT_FOREIGN_KEY)) {
             return new HomeworkInUseException(resource, id, exception);
         }

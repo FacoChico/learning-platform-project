@@ -103,6 +103,61 @@ class ApiIntegrationTest {
 
     @Test
     @SneakyThrows
+    void shouldRejectRoleChangeWhenTeacherIsAssignedToCourse() {
+        final var fixture = createCourse("teacher-role");
+        final var update = Map.of("name", "Таня", "email", "tanya.teacher-role.http@example.org", "role", "STUDENT");
+
+        final var response = sendJson(put("/api/v1/users/{id}", fixture.teacherId()), update);
+
+        response.andExpect(status().isConflict())
+            .andExpect(content().contentTypeCompatibleWith(APPLICATION_PROBLEM_JSON));
+        mvc.perform(get("/api/v1/users/{id}", fixture.teacherId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.details.role").value("TEACHER"));
+        mvc.perform(get("/api/v1/courses/{id}", fixture.courseId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.teacherId").value(fixture.teacherId()));
+    }
+
+    @Test
+    @SneakyThrows
+    void shouldRejectRoleChangeWhenStudentIsEnrolled() {
+        final var fixture = createCourse("student-role");
+        enroll(fixture);
+        final var update = Map.of("name", "Мишаня", "email", "misha.student-role.http@example.org", "role", "TEACHER");
+
+        final var response = sendJson(put("/api/v1/users/{id}", fixture.studentId()), update);
+
+        response.andExpect(status().isConflict())
+            .andExpect(content().contentTypeCompatibleWith(APPLICATION_PROBLEM_JSON));
+        mvc.perform(get("/api/v1/users/{id}", fixture.studentId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.details.role").value("STUDENT"));
+        mvc.perform(get("/api/v1/courses/{id}/enrollments/{studentId}", fixture.courseId(), fixture.studentId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.status").value("ACTIVE"));
+    }
+
+    @Test
+    @SneakyThrows
+    void shouldRejectRoleChangeWhenWithdrawnStudentHasSubmittedWork() {
+        final var fixture = createCourse("role-withdrawn");
+        enroll(fixture);
+        final var submission = submitAssignment(fixture, createAssignment(fixture));
+        mvc.perform(delete("/api/v1/courses/{id}/enrollments/{studentId}", fixture.courseId(), fixture.studentId()))
+            .andExpect(status().isNoContent());
+        final var update = Map.of("name", "Мишаня", "email", "misha.role-withdrawn.http@example.org", "role", "TEACHER");
+
+        final var response = sendJson(put("/api/v1/users/{id}", fixture.studentId()), update);
+
+        response.andExpect(status().isConflict());
+        mvc.perform(get("/api/v1/submissions/{id}", submission).header("X-User-Id", fixture.studentId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.content").value("Проверяю пустой список"));
+    }
+
+    @Test
+    @SneakyThrows
     void shouldReadCourseStructureWhenModuleAndLessonAreCreated() {
         final var fixture = createCourse("program");
 
@@ -142,12 +197,7 @@ class ApiIntegrationTest {
     void shouldReturnGradeWhenTeacherChecksSubmittedHomework() {
         final var fixture = createCourse("homework");
         enroll(fixture);
-        final var assignment = createAssignment(fixture);
-        final var work = created(sendJson(
-            post("/api/v1/assignments/{id}/submissions", assignment).header("X-User-Id", fixture.studentId()),
-            Map.of("content", "Проверяю пустой список")
-        ));
-        final var submissionId = work.path("id").longValue();
+        final var submissionId = submitAssignment(fixture, createAssignment(fixture));
 
         final var graded = sendJson(
             put("/api/v1/submissions/{id}/grade", submissionId).header("X-User-Id", fixture.teacherId()),
@@ -160,6 +210,26 @@ class ApiIntegrationTest {
         mvc.perform(get("/api/v1/submissions").header("X-User-Id", fixture.studentId()))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$[0].feedback").value("Нужно дописать решение"));
+    }
+
+    @Test
+    @SneakyThrows
+    void shouldKeepSavedGradeWhenFractionalScoreIsSubmitted() {
+        final var fixture = createCourse("fractional-grade");
+        enroll(fixture);
+        final var submissionId = submitAssignment(fixture, createAssignment(fixture));
+        final var gradeRequest = put("/api/v1/submissions/{id}/grade", submissionId).header("X-User-Id", fixture.teacherId());
+        sendJson(gradeRequest, Map.of("score", 5, "feedback", "Проверить границы списка"))
+            .andExpect(status().isOk());
+
+        final var response = sendJson(gradeRequest, Map.of("score", 8.9, "feedback", "Решение принято"));
+
+        response.andExpect(status().isBadRequest())
+            .andExpect(content().contentTypeCompatibleWith(APPLICATION_PROBLEM_JSON));
+        mvc.perform(get("/api/v1/submissions/{id}", submissionId).header("X-User-Id", fixture.studentId()))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.score").value(5))
+            .andExpect(jsonPath("$.feedback").value("Проверить границы списка"));
     }
 
     @Test
@@ -398,6 +468,13 @@ class ApiIntegrationTest {
         return created(sendJson(
             post("/api/v1/lessons/{id}/assignments", fixture.lessonId()).header("X-User-Id", fixture.teacherId()),
             Map.of("title", "Задача про списки", "dueAt", deadline.toString(), "maxScore", 10)
+        )).path("id").longValue();
+    }
+
+    private long submitAssignment(CourseFixture fixture, long assignmentId) {
+        return created(sendJson(
+            post("/api/v1/assignments/{id}/submissions", assignmentId).header("X-User-Id", fixture.studentId()),
+            Map.of("content", "Проверяю пустой список")
         )).path("id").longValue();
     }
 
