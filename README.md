@@ -60,8 +60,30 @@ PostgreSQL обеспечивает уникальность решения по
 
 ## Локальный запуск
 
-Для запуска требуются JDK 25 и созданная база PostgreSQL. Профиль `dev` активен по умолчанию. При старте Hibernate создаёт или обновляет таблицы в
-существующей базе.
+### Docker Compose
+
+Для проверки проекта достаточно Docker с плагином Compose. Из корня репозитория запускаются приложение и PostgreSQL.
+
+```sh
+docker compose up --build --wait
+```
+
+Интерфейс доступен на [http://127.0.0.1:8080/](http://127.0.0.1:8080/). Если порт занят, можно запустить стенд командой
+`APP_PORT=8081 docker compose up --build --wait` и открыть [http://127.0.0.1:8081/](http://127.0.0.1:8081/).
+
+Compose активирует профиль `demo`. При первом запуске на базе без пользователей создаются курс «Основы PostgreSQL», преподаватель Таня и студенты
+Мишаня и Аня. Аня уже записана на курс, её домашняя работа оценена, а одна попытка теста сохранена. Срок сдачи задания составляет 30 дней с момента
+загрузки данных.
+
+Команда `docker compose down` останавливает стенд, сохраняя данные PostgreSQL в именованном томе. Для полного сброса демонстрационного стенда
+используется
+`docker compose down --volumes`. При этом удаляются данные, накопленные в его базе.
+
+### Gradle
+
+Для запуска вне контейнера требуются JDK 25 и созданная база PostgreSQL. Профиль `dev` активен по умолчанию. При старте Hibernate создаёт или
+обновляет
+таблицы в существующей базе. Адрес и реквизиты подключения передаются через переменные окружения.
 
 | Переменная    | Назначение                                                                     |
 |---------------|--------------------------------------------------------------------------------|
@@ -69,108 +91,28 @@ PostgreSQL обеспечивает уникальность решения по
 | `DB_USERNAME` | Имя пользователя PostgreSQL                                                    |
 | `DB_PASSWORD` | Пароль пользователя PostgreSQL                                                 |
 
-Команда запуска использует эти переменные окружения.
-
 ```sh
 ./gradlew bootRun
 ```
+
+Для заполнения демонстрационной базы при запуске через Gradle задаётся `SPRING_PROFILES_ACTIVE=dev,demo`. Данные добавляются одной транзакцией при
+запуске профиля `demo` в базе без пользователей.
 
 ## Веб-интерфейс
 
-После запуска приложения страница доступна по адресу [http://127.0.0.1:8080/](http://127.0.0.1:8080/). Spring Boot раздаёт её как статический ресурс.
-Операции выполняются через REST API, а выбранный студент передаётся в заголовке `X-User-Id`.
-
-На странице можно открыть курс и ознакомиться с его программой. После записи на курс становятся доступны задания уроков и тесты модулей.
-Раздел «Мои результаты» выводит сданные работы, выставленные оценки с комментариями преподавателя и историю попыток прохождения тестов.
+Страница использует REST API. Выбранный студент передаётся в заголовке `X-User-Id`.
 
 ### Сценарий проверки
 
-Для запуска с чистой базой потребуется JDK 25 и запущенный Docker. PostgreSQL можно поднять отдельным контейнером.
-
-```sh
-docker run -d --name learning-platform-review-db \
-  -p 127.0.0.1:55433:5432 \
-  -e POSTGRES_DB=learning_platform \
-  -e POSTGRES_USER=reviewer \
-  -e POSTGRES_PASSWORD=reviewer_local \
-  postgres:19.0
-```
-
-Готовность контейнера проверяется командой `docker exec learning-platform-review-db pg_isready -h 127.0.0.1 -U reviewer -d learning_platform`.
-После сообщения `accepting connections` приложение запускается из корня репозитория.
-
-```sh
-DB_URL=jdbc:postgresql://127.0.0.1:55433/learning_platform \
-DB_USERNAME=reviewer DB_PASSWORD=reviewer_local \
-./gradlew bootRun
-```
-
-<details>
-<summary>Заполнение пустой базы через API</summary>
-
-После запуска приложения команда выполняется один раз в другом терминале. Для неё требуется Python 3.
-
-```sh
-python3 - <<'PY'
-from datetime import datetime, timedelta, timezone
-from json import dumps, load
-from urllib.request import Request, urlopen
-
-def api(path, method="GET", body=None, actor=None):
-    request = Request("http://127.0.0.1:8080/api/v1" + path, method=method)
-    if actor is not None:
-        request.add_header("X-User-Id", str(actor))
-    if body is not None:
-        request.add_header("Content-Type", "application/json")
-        request.data = dumps(body).encode("utf-8")
-    with urlopen(request, timeout=5) as response:
-        return load(response)
-
-def create(path, body=None, actor=None):
-    return api(path, "POST", body, actor)["id"]
-
-if api("/users") or api("/courses"):
-    raise SystemExit("Для этого примера нужна пустая база.")
-
-teacher = create("/users", {"name": "Таня", "email": "tanya@example.org", "role": "TEACHER"})
-create("/users", {"name": "Мишаня", "email": "misha@example.org", "role": "STUDENT"})
-anya = create("/users", {"name": "Аня", "email": "anya@example.org", "role": "STUDENT"})
-category = create("/categories", {"name": "Базы данных"})
-course = create("/courses", {
-    "title": "Основы PostgreSQL", "categoryId": category, "teacherId": teacher, "tagIds": [],
-})
-module = create(f"/courses/{course}/modules", {"title": "Запросы SQL", "orderIndex": 0})
-lesson = create(f"/modules/{module}/lessons", {
-    "title": "Выборка строк", "content": "SELECT читает строки из таблицы, а WHERE отбирает строки по условию.",
-    "orderIndex": 0,
-})
-assignment = create(f"/lessons/{lesson}/assignments", {
-    "title": "Список студентов", "description": "Выведите имена студентов третьего курса из таблицы students.",
-    "dueAt": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(), "maxScore": 10,
-}, teacher)
-create(f"/modules/{module}/quizzes", {"title": "Основы выборки", "questions": [{
-    "text": "Какая команда читает строки таблицы?",
-    "options": [{"text": "SELECT", "correct": True}, {"text": "DELETE", "correct": False}],
-}]}, teacher)
-
-create(f"/courses/{course}/enrollments", actor=anya)
-submission = create(f"/assignments/{assignment}/submissions", {
-    "content": "SELECT name FROM students WHERE year = 3;",
-}, anya)
-api(f"/submissions/{submission}/grade", "PUT", {"score": 10, "feedback": "Условие фильтрации задано верно."}, teacher)
-PY
-```
-
-</details>
-
-1. На главной странице выбираются **Мишаня** и курс **«Основы PostgreSQL»**. Затем нажимаются **«Открыть курс»** и **«Записаться на
-   курс»**. [Главная страница](http://127.0.0.1:8080/)
-2. В модуле **«Запросы SQL»** открывается урок **«Выборка строк»**. Через **«Показать задания»** открывается форма, в которую можно ввести решение и
-   нажать **«Отправить решение»**. У принятой работы отображается статус **«На проверке»**.
-3. В том же модуле кнопка **«Открыть тест»** выводит вопрос и варианты ответа. После отправки ответа отображается балл. В разделе **«Мои результаты»**
-   кнопка **«Загрузить результаты»** выводит сданную работу и историю попыток.
-4. Для просмотра оценённой работы выбирается **Аня** и повторно открывается курс. После нажатия **«Загрузить результаты»** отображаются оценка **10**
-   и комментарий преподавателя.
+1. На главной странице выбираются **Мишаня** и курс **«Основы PostgreSQL»**. Затем нажимаются **«Открыть курс»** и **«Записаться на курс»**.
+2. В модуле **«Запросы SQL»** открывается урок **«Выборка строк»**, затем **«Показать задания»**. Для задания **«Список студентов»** можно отправить
+   решение
+   `SELECT name FROM students WHERE year = 3;`. У принятой работы отображается статус **«На проверке»**.
+3. В том же модуле кнопка **«Открыть тест»** выводит вопрос и варианты ответа. Ответ **SELECT** даёт **1 из 1**. Повторное прохождение добавляет
+   отдельную попытку.
+4. В разделе **«Мои результаты»** кнопка **«Загрузить результаты»** выводит сданную работу и историю попыток.
+5. Для просмотра оценённой работы выбирается **Аня** и повторно открывается курс. После загрузки результатов отображаются оценка **10**,
+   комментарий преподавателя и сохранённая попытка теста.
 
 ## REST API
 
@@ -222,6 +164,26 @@ curl -i http://127.0.0.1:8080/api/v1/users \
 При прохождении теста используется тело `{"answers":{"12":34}}`, где ключ — идентификатор вопроса, а значение — идентификатор варианта.
 Идентификаторы вопросов и вариантов возвращаются в представлении теста для студента.
 
+## Структура проекта
+
+Java-код находится в `src/main/java/com/facochico/edu`. Пакет `controller` обслуживает HTTP-запросы, `service` реализует операции предметной области,
+`repository` выполняет запросы к PostgreSQL, а `domain` содержит JPA-сущности и объекты предметной области. В `config` размещаются настройки
+компонентов
+и загрузка данных профиля `demo`. Веб-интерфейс расположен в `src/main/resources/static`.
+
+Модель включает 15 JPA-сущностей.
+
+| Область             | Сущности                                                                      |
+|---------------------|-------------------------------------------------------------------------------|
+| Пользователи        | `UserEntity`, `ProfileEntity`                                                 |
+| Каталог и программа | `CategoryEntity`, `TagEntity`, `CourseEntity`, `ModuleEntity`, `LessonEntity` |
+| Участие в курсе     | `EnrollmentEntity`, `CourseReviewEntity`                                      |
+| Домашние работы     | `AssignmentEntity`, `SubmissionEntity`                                        |
+| Тестирование        | `QuizEntity`, `QuestionEntity`, `AnswerOptionEntity`, `QuizSubmissionEntity`  |
+
+Пользователь связан с профилем отношением «один к одному», курс с модулями — «один ко многим», курс с тегами — «многие ко многим».
+Запись на курс представлена отдельной сущностью, поскольку имеет собственные дату и статус.
+
 ## Проверки
 
 Для интеграционных тестов нужен запущенный Docker. Аннотация `@WithPostgres` запускает PostgreSQL 19.0 через Testcontainers и передаёт параметры
@@ -230,3 +192,5 @@ curl -i http://127.0.0.1:8080/api/v1/users \
 ```sh
 ./gradlew clean build
 ```
+
+[GitHub Actions](.github/workflows/build.yml) выполняет ту же сборку для изменений в `master` и для pull request в эту ветку.

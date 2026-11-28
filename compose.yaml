@@ -1,0 +1,36 @@
+services:
+  db:
+    image: postgres:19.0
+    environment:
+      POSTGRES_DB: learning_platform
+      POSTGRES_USER: reviewer
+      POSTGRES_PASSWORD: reviewer_local
+    volumes:
+      - postgres-data:/var/lib/postgresql
+    healthcheck:
+      test: [ "CMD-SHELL", 'pg_isready -h 127.0.0.1 -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"' ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    environment:
+      SPRING_PROFILES_ACTIVE: dev,demo
+      SERVER_ADDRESS: "0.0.0.0"
+      DB_URL: jdbc:postgresql://db:5432/learning_platform
+      DB_USERNAME: reviewer
+      DB_PASSWORD: reviewer_local
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: [ "CMD-SHELL", "curl -fsS 'http://127.0.0.1:8080/api/v1/users?size=1' | grep -q '\"id\"'" ]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+volumes:
+  postgres-data:
