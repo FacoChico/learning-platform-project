@@ -75,6 +75,103 @@ PostgreSQL обеспечивает уникальность решения по
 ./gradlew bootRun
 ```
 
+## Веб-интерфейс
+
+После запуска приложения страница доступна по адресу [http://127.0.0.1:8080/](http://127.0.0.1:8080/). Spring Boot раздаёт её как статический ресурс.
+Операции выполняются через REST API, а выбранный студент передаётся в заголовке `X-User-Id`.
+
+На странице можно открыть курс и ознакомиться с его программой. После записи на курс становятся доступны задания уроков и тесты модулей.
+Раздел «Мои результаты» выводит сданные работы, выставленные оценки с комментариями преподавателя и историю попыток прохождения тестов.
+
+### Сценарий проверки
+
+Для запуска с чистой базой потребуется JDK 25 и запущенный Docker. PostgreSQL можно поднять отдельным контейнером.
+
+```sh
+docker run -d --name learning-platform-review-db \
+  -p 127.0.0.1:55433:5432 \
+  -e POSTGRES_DB=learning_platform \
+  -e POSTGRES_USER=reviewer \
+  -e POSTGRES_PASSWORD=reviewer_local \
+  postgres:19.0
+```
+
+Готовность контейнера проверяется командой `docker exec learning-platform-review-db pg_isready -h 127.0.0.1 -U reviewer -d learning_platform`.
+После сообщения `accepting connections` приложение запускается из корня репозитория.
+
+```sh
+DB_URL=jdbc:postgresql://127.0.0.1:55433/learning_platform \
+DB_USERNAME=reviewer DB_PASSWORD=reviewer_local \
+./gradlew bootRun
+```
+
+<details>
+<summary>Заполнение пустой базы через API</summary>
+
+После запуска приложения команда выполняется один раз в другом терминале. Для неё требуется Python 3.
+
+```sh
+python3 - <<'PY'
+from datetime import datetime, timedelta, timezone
+from json import dumps, load
+from urllib.request import Request, urlopen
+
+def api(path, method="GET", body=None, actor=None):
+    request = Request("http://127.0.0.1:8080/api/v1" + path, method=method)
+    if actor is not None:
+        request.add_header("X-User-Id", str(actor))
+    if body is not None:
+        request.add_header("Content-Type", "application/json")
+        request.data = dumps(body).encode("utf-8")
+    with urlopen(request, timeout=5) as response:
+        return load(response)
+
+def create(path, body=None, actor=None):
+    return api(path, "POST", body, actor)["id"]
+
+if api("/users") or api("/courses"):
+    raise SystemExit("Для этого примера нужна пустая база.")
+
+teacher = create("/users", {"name": "Таня", "email": "tanya@example.org", "role": "TEACHER"})
+create("/users", {"name": "Мишаня", "email": "misha@example.org", "role": "STUDENT"})
+anya = create("/users", {"name": "Аня", "email": "anya@example.org", "role": "STUDENT"})
+category = create("/categories", {"name": "Базы данных"})
+course = create("/courses", {
+    "title": "Основы PostgreSQL", "categoryId": category, "teacherId": teacher, "tagIds": [],
+})
+module = create(f"/courses/{course}/modules", {"title": "Запросы SQL", "orderIndex": 0})
+lesson = create(f"/modules/{module}/lessons", {
+    "title": "Выборка строк", "content": "SELECT читает строки из таблицы, а WHERE отбирает строки по условию.",
+    "orderIndex": 0,
+})
+assignment = create(f"/lessons/{lesson}/assignments", {
+    "title": "Список студентов", "description": "Выведите имена студентов третьего курса из таблицы students.",
+    "dueAt": (datetime.now(timezone.utc) + timedelta(days=30)).isoformat(), "maxScore": 10,
+}, teacher)
+create(f"/modules/{module}/quizzes", {"title": "Основы выборки", "questions": [{
+    "text": "Какая команда читает строки таблицы?",
+    "options": [{"text": "SELECT", "correct": True}, {"text": "DELETE", "correct": False}],
+}]}, teacher)
+
+create(f"/courses/{course}/enrollments", actor=anya)
+submission = create(f"/assignments/{assignment}/submissions", {
+    "content": "SELECT name FROM students WHERE year = 3;",
+}, anya)
+api(f"/submissions/{submission}/grade", "PUT", {"score": 10, "feedback": "Условие фильтрации задано верно."}, teacher)
+PY
+```
+
+</details>
+
+1. На главной странице выбираются **Мишаня** и курс **«Основы PostgreSQL»**. Затем нажимаются **«Открыть курс»** и **«Записаться на
+   курс»**. [Главная страница](http://127.0.0.1:8080/)
+2. В модуле **«Запросы SQL»** открывается урок **«Выборка строк»**. Через **«Показать задания»** открывается форма, в которую можно ввести решение и
+   нажать **«Отправить решение»**. У принятой работы отображается статус **«На проверке»**.
+3. В том же модуле кнопка **«Открыть тест»** выводит вопрос и варианты ответа. После отправки ответа отображается балл. В разделе **«Мои результаты»**
+   кнопка **«Загрузить результаты»** выводит сданную работу и историю попыток.
+4. Для просмотра оценённой работы выбирается **Аня** и повторно открывается курс. После нажатия **«Загрузить результаты»** отображаются оценка **10**
+   и комментарий преподавателя.
+
 ## REST API
 
 При запуске с профилем `dev` API доступен на `http://127.0.0.1:8080/api/v1`. Адрес привязки задаётся свойством `server.address`,

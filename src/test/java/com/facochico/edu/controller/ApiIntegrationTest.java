@@ -24,14 +24,17 @@ import tools.jackson.databind.json.JsonMapper;
 import static java.time.temporal.ChronoUnit.DAYS;
 import static lombok.AccessLevel.PACKAGE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.hamcrest.Matchers.containsString;
 import static org.springframework.http.HttpHeaders.LOCATION;
 import static org.springframework.http.MediaType.APPLICATION_JSON;
 import static org.springframework.http.MediaType.APPLICATION_PROBLEM_JSON;
+import static org.springframework.http.MediaType.TEXT_HTML;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.forwardedUrl;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -44,6 +47,24 @@ class ApiIntegrationTest {
     private final MockMvc mvc;
     private final JsonMapper json;
     private final Clock clock;
+
+    @Test
+    @SneakyThrows
+    void shouldServeReviewerPageWhenHomeIsRequested() {
+        final var home = mvc.perform(get("/"));
+        final var page = mvc.perform(get("/index.html"));
+        final var script = mvc.perform(get("/reviewer.js"));
+        final var stylesheet = mvc.perform(get("/reviewer.css"));
+
+        home.andExpect(status().isOk()).andExpect(forwardedUrl("index.html"));
+        page.andExpect(status().isOk())
+            .andExpect(content().contentTypeCompatibleWith(TEXT_HTML))
+            .andExpect(content().string(containsString("id=\"course-picker\"")))
+            .andExpect(content().string(containsString("src=\"reviewer.js\"")))
+            .andExpect(content().string(containsString("href=\"reviewer.css\"")));
+        script.andExpect(status().isOk());
+        stylesheet.andExpect(status().isOk());
+    }
 
     @Test
     @SneakyThrows

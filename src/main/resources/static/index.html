@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Учебная платформа</title>
+    <link rel="stylesheet" href="reviewer.css">
+    <script src="reviewer.js" defer></script>
+</head>
+<body>
+<main>
+    <h1>Учебная платформа</h1>
+    <form id="course-picker" class="panel">
+        <fieldset class="picker" disabled>
+            <label>
+                Студент
+                <select id="student" required>
+                    <option value="">Выберите студента</option>
+                </select>
+            </label>
+            <label>
+                Курс
+                <select id="course" required>
+                    <option value="">Выберите курс</option>
+                </select>
+            </label>
+            <button type="submit">Открыть курс</button>
+        </fieldset>
+        <p id="catalog-message" class="status" role="status">Загружается список курсов и студентов…</p>
+    </form>
+    <div id="workspace"></div>
+    <noscript><p>Для работы страницы требуется JavaScript.</p></noscript>
+</main>
+</body>
+</html>
